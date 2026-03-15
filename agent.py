@@ -18,6 +18,7 @@ import anthropic
 
 import config
 from connect import get_session
+from utils import parse_claude_json
 from fetch_data import fetch_candles
 
 # --- Claude setup ---
@@ -70,11 +71,7 @@ def analyze_stock(candles: list, symbol: str) -> dict:
 
     Returns a dict with trend, support, resistance, volume info, summary, and confidence.
     """
-    if not config.ANTHROPIC_API_KEY:
-        print("ANTHROPIC_API_KEY is not set in .env")
-        sys.exit(1)
-
-    client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
+    client = config.get_anthropic_client()
 
     data_table = format_candles_for_prompt(candles, symbol)
     user_message = (
@@ -88,7 +85,7 @@ def analyze_stock(candles: list, symbol: str) -> dict:
 
     try:
         response = client.messages.create(
-            model="claude-sonnet-4-20250514",
+            model=config.CLAUDE_MODEL,
             max_tokens=1024,
             system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": user_message}],
@@ -103,23 +100,11 @@ def analyze_stock(candles: list, symbol: str) -> dict:
         print(f"Claude API call failed: {e}")
         sys.exit(1)
 
-    # Parse the JSON response
-    raw_text = response.content[0].text.strip()
-
-    # Handle cases where Claude wraps JSON in code fences despite instructions
-    if raw_text.startswith("```"):
-        raw_text = raw_text.split("\n", 1)[1]  # remove first line
-        raw_text = raw_text.rsplit("```", 1)[0]  # remove last fence
-        raw_text = raw_text.strip()
-
     try:
-        analysis = json.loads(raw_text)
-    except json.JSONDecodeError:
-        print("Claude returned something that isn't valid JSON:")
-        print(raw_text[:500])
+        return parse_claude_json(response.content[0].text)
+    except ValueError as e:
+        print(f"Claude returned invalid JSON: {e}")
         sys.exit(1)
-
-    return analysis
 
 
 def print_report(analysis: dict, symbol: str) -> None:
